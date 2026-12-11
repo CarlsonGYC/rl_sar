@@ -24,6 +24,7 @@
 #include "inference_runtime.hpp"
 #include "logger.hpp"
 #include "motion_loader.hpp"
+#include "paced_action.hpp"
 
 template <typename T>
 struct RobotCommand
@@ -217,6 +218,7 @@ public:
     virtual void SetCommand(const RobotCommand<float> *command) = 0;
     void StateController(const RobotState<float> *state, RobotCommand<float> *command);
     void ComputeOutput(const std::vector<float> &actions, std::vector<float> &output_dof_pos, std::vector<float> &output_dof_vel, std::vector<float> &output_dof_tau);
+    std::vector<float> ApplyActionFilter(const std::vector<float> &actions);
 
     // yaml params
     void ReadYaml(const std::string& file_path, const std::string& file_name);

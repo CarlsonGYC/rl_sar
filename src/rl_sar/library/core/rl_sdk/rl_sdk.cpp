@@ -242,7 +242,15 @@ void RL::InitRL(std::string robot_config_path)
 {
     std::lock_guard<std::mutex> lock(this->model_mutex);
 
+    // A policy without these keys must not inherit them from a previously loaded one.
+    this->params.config_node.remove("paced_action_alpha");
+    this->params.config_node.remove("paced_action_command_threshold");
     this->ReadYaml(robot_config_path, "config.yaml");
+    if (this->params.Has("paced_action_alpha"))
+    {
+        std::cout << LOGGER::INFO << "Paced action smoothing ON: alpha " << this->params.Get<float>("paced_action_alpha")
+                  << ", command threshold " << this->params.Get<float>("paced_action_command_threshold", 0.05f) << std::endl;
+    }
 
     // init joint num first
     this->InitJointNum(this->params.Get<int>("num_of_dofs"));
@@ -267,6 +275,19 @@ void RL::InitRL(std::string robot_config_path)
     {
         throw std::runtime_error("Failed to load model from: " + model_path);
     }
+}
+
+std::vector<float> RL::ApplyActionFilter(const std::vector<float> &actions)
+{
+    // Optional joint-target smoothing for policies trained with it (robot_lab PacedJointPositionAction).
+    // obs.actions still holds the previous applied action here; the command is compared as the policy sees it.
+    if (!this->params.Has("paced_action_alpha"))
+    {
+        return actions;
+    }
+    std::vector<float> command = this->obs.commands * this->params.Get<std::vector<float>>("commands_scale");
+    return PacedAction(this->obs.actions, actions, command, this->params.Get<float>("paced_action_alpha"),
+                       this->params.Get<float>("paced_action_command_threshold", 0.05f));
 }
 
 void RL::ComputeOutput(const std::vector<float> &actions, std::vector<float> &output_dof_pos, std::vector<float> &output_dof_vel, std::vector<float> &output_dof_tau)
