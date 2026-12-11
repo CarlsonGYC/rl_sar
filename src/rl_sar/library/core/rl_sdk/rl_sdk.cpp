@@ -157,6 +157,22 @@ std::vector<float> RL::ComputeObservation()
             }
             obs_list.push_back(anchor_ori);
         }
+        else if (observation == "robot_lab/gated_phase")
+        {
+            // robot_lab DUET gait clock: [sin, cos] of episode time, zeroed while the command is "standing".
+            // With phase_yaw_threshold: moving = |xy| > linear OR |yaw| > yaw; otherwise |xy| + |yaw| > linear.
+            std::vector<float> command = this->obs.commands * this->params.Get<std::vector<float>>("commands_scale");
+            const float linear = std::sqrt(command[0] * command[0] + command[1] * command[1]);
+            const float yaw = std::abs(command[2]);
+            const float linear_threshold = this->params.Get<float>("phase_linear_threshold");
+            const bool moving = this->params.Has("phase_yaw_threshold")
+                ? (linear > linear_threshold || yaw > this->params.Get<float>("phase_yaw_threshold"))
+                : (linear + yaw > linear_threshold);
+            const float period = this->params.Get<float>("phase_period");
+            const float time = this->episode_length_buf * this->params.Get<float>("dt") * this->params.Get<int>("decimation");
+            const float angle = 2.0f * static_cast<float>(M_PI) * std::fmod(time, period) / period;
+            obs_list.push_back(moving ? std::vector<float>{std::sin(angle), std::cos(angle)} : std::vector<float>{0.0f, 0.0f});
+        }
         else if (observation == "RoboMimic_Deploy/phase")
         {
             float motion_time = this->episode_length_buf * this->params.Get<float>("dt") * this->params.Get<int>("decimation");

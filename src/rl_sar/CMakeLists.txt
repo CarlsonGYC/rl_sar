@@ -96,13 +96,14 @@ set(ONNX_RUNTIME_LIB "")
 set(ONNX_RUNTIME_DIR "${INFERENCE_RUNTIME_DIR}/onnxruntime")
 
 # Detect Jetson platform
+option(ENABLE_ONNX_ON_JETSON "Enable CPU ONNX Runtime on Jetson" OFF)
 set(IS_JETSON FALSE)
 if(EXISTS "/etc/nv_tegra_release")
     set(IS_JETSON TRUE)
-    message(STATUS "Jetson platform detected - ONNX Runtime will be disabled")
+    message(STATUS "Jetson platform detected - CPU ONNX requires ENABLE_ONNX_ON_JETSON=ON")
 endif()
 
-if(EXISTS "${ONNX_RUNTIME_DIR}/include" AND EXISTS "${ONNX_RUNTIME_DIR}/lib" AND NOT IS_JETSON)
+if(EXISTS "${ONNX_RUNTIME_DIR}/include" AND EXISTS "${ONNX_RUNTIME_DIR}/lib" AND (NOT IS_JETSON OR ENABLE_ONNX_ON_JETSON))
     set(USE_ONNX "ON")
     add_compile_definitions(USE_ONNX)
 
@@ -793,3 +794,8 @@ if(USE_MUJOCO)
     message(STATUS "MuJoCo: Enabled")
 endif()
 message(STATUS "========================================")
+
+if(USE_CMAKE AND USE_ONNX)
+    add_executable(policy_smoke ${PROJECT_ROOT_DIR}/scripts/policy_smoke.cpp)
+    target_link_libraries(policy_smoke inference_runtime ${YAML_CPP_LIBRARIES})
+endif()

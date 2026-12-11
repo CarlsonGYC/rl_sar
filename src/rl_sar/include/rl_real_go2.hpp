@@ -11,6 +11,8 @@
 // #define USE_ROS
 
 #include "rl_sdk.hpp"
+#include "go2_playback.hpp"
+#include "go2_recorder.hpp"
 #include "observation_buffer.hpp"
 #include "inference_runtime.hpp"
 #include "loop.hpp"
@@ -83,6 +85,13 @@ public:
 #endif
 
 private:
+    std::unique_ptr<Go2Recorder> recorder;
+    std::atomic<unsigned long> feedback_sequence{0}, inference_sequence{0};
+    std::vector<float> recorded_policy_input, recorded_policy_raw_output;
+    bool recorded_inference_ran=false;
+    std::atomic<double> bench_feedback_mono{0};
+    std::mutex bench_cycle_mutex;
+    Go2Playback playback; // GO2_FIXED_BATCH_V2
     // rl functions
     std::vector<float> Forward() override;
     void GetState(RobotState<float> *state) override;

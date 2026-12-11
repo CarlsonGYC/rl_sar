@@ -5,6 +5,10 @@
 
 #include "rl_real_go2.hpp"
 
+// GO2_FIXED_BATCH_V2: set only from SIGUSR1; handled in RobotControl.
+volatile sig_atomic_t go2_batch_abort=0;
+void go2BatchAbortHandler(int){go2_batch_abort=1;}
+
 RL_Real::RL_Real(int argc, char **argv)
 {
     bool wheel_mode = (argc > 2 && std::string(argv[2]) == "wheel");
@@ -25,6 +29,9 @@ RL_Real::RL_Real(int argc, char **argv)
     this->robot_name = wheel_mode ? "go2w" : "go2";
     this->ReadYaml(this->robot_name, "base.yaml");
 
+    recorder.reset(new Go2Recorder(std::string(POLICY_DIR)+"/"+this->robot_name));
+
+    if(playback.enabled() && !recorder->enabled()) throw std::runtime_error("Recording unavailable; fixed playback refused");
     // auto load FSM by robot_name
     if (FSMManager::GetInstance().IsTypeSupported(this->robot_name))
     {
@@ -76,7 +83,7 @@ RL_Real::RL_Real(int argc, char **argv)
     this->loop_keyboard = std::make_shared<LoopFunc>("loop_keyboard", 0.05, std::bind(&RL_Real::KeyboardInterface, this));
     this->loop_control = std::make_shared<LoopFunc>("loop_control", this->params.Get<float>("dt"), std::bind(&RL_Real::RobotControl, this));
     this->loop_rl = std::make_shared<LoopFunc>("loop_rl", this->params.Get<float>("dt") * this->params.Get<int>("decimation"), std::bind(&RL_Real::RunModel, this));
-    this->loop_keyboard->start();
+    if (!playback.enabled()) this->loop_keyboard->start();
     this->loop_control->start();
     this->loop_rl->start();
 
@@ -102,6 +109,9 @@ RL_Real::~RL_Real()
 #ifdef PLOT
     this->loop_plot->shutdown();
 #endif
+    this->lowstate_subscriber.reset();
+    this->joystick_subscriber.reset();
+    recorder.reset();
     std::cout << LOGGER::INFO << "RL_Real exit" << std::endl;
 }
 
@@ -192,6 +202,14 @@ void RL_Real::SetCommand(const RobotCommand<float> *command)
 
     dds_low_command.crc() = Crc32Core((uint32_t *)&dds_low_command, (sizeof(unitree_go::msg::dds_::LowCmd_) >> 2) - 1);
     lowcmd_publisher->Write(dds_low_command);
+    recorder->record("lowcmd", "", {
+        {"latest_inference_sequence", {double(inference_sequence.load())}},
+        {"q_target", Go2Recorder::values(command->motor_command.q)},
+        {"dq_target", Go2Recorder::values(command->motor_command.dq)},
+        {"kp", Go2Recorder::values(command->motor_command.kp)},
+        {"kd", Go2Recorder::values(command->motor_command.kd)},
+        {"tau_feedforward", Go2Recorder::values(command->motor_command.tau)}});
+
 
 #ifdef PLOT
     this->unitree_low_command = dds_low_command;
@@ -200,9 +218,81 @@ void RL_Real::SetCommand(const RobotCommand<float> *command)
 
 void RL_Real::RobotControl()
 {
+    std::unique_lock<std::mutex> bench_lock(bench_cycle_mutex,std::defer_lock);
+    if(playback.manualMode)bench_lock.lock();
     this->GetState(&this->robot_state);
 
+    if (playback.enabled()) {
+        const bool manual = this->control.current_keyboard==Input::Keyboard::P ||
+            this->control.current_keyboard==Input::Keyboard::Num9 ||
+            this->control.current_keyboard==Input::Keyboard::Num0 ||
+            this->control.current_gamepad==Input::Gamepad::LB_X ||
+            this->control.current_gamepad==Input::Gamepad::B ||
+            this->control.current_gamepad==Input::Gamepad::A;
+        // GO2_EXPERIENCE_RECOVERY_V1: only an explicit operator restart can clear a pause.
+        playback.resumeReady=false;
+        if(playback.recoveryMode && playback.outcome.load()==3 && playback.passive.load()) {
+            const auto& q=this->robot_state.imu.quaternion;double norm=0;bool finite=true;
+            for(double x:q){finite=finite&&std::isfinite(x);norm+=x*x;}
+            const double vertical=finite&&norm>.9?1-2*(q[1]*q[1]+q[2]*q[2])/norm:-1;
+            const bool ready=!manual && finite && norm>.9 && norm<1.1 && vertical>std::cos(.3490658503988659) &&
+                std::abs(this->control.x)<.05 && std::abs(this->control.y)<.05 && std::abs(this->control.yaw)<.05 &&
+                Go2Playback::now()-bench_feedback_mono.load()<.1 && playback.heartbeatHealthy(Go2Playback::now());
+            playback.resumeReady=ready;
+            if(ready && playback.restartRequested()){go2_batch_abort=0;playback.resumeSamePolicy();}
+        }
+        if (manual || go2_batch_abort || playback.outcome.load()==3) {
+            playback.abort();
+            this->fsm.RequestStateChange("RLFSMStatePassive");
+            this->control.ClearInput();
+        }
+    }
+
+    if(playback.needsHeartbeat() && (!playback.heartbeatHealthy(Go2Playback::now()) ||
+       (playback.phase>0 && Go2Playback::now()-bench_feedback_mono.load()>.1))) {
+        playback.abort();this->fsm.RequestStateChange("RLFSMStatePassive");
+    }
+    if(playback.guarded() && this->fsm.current_state_ &&
+       this->fsm.current_state_->GetStateName()=="RLFSMStateRLLocomotion") {
+        const auto& q=this->robot_state.imu.quaternion;
+        double norm=0;bool finite=true;for(double x:q){finite=finite&&std::isfinite(x);norm+=x*x;}
+        const double vertical=finite&&norm>.9?1-2*(q[1]*q[1]+q[2]*q[2])/norm:-1;
+        if(!finite || norm<.9 || norm>1.1 || vertical<std::cos(.7853981633974483) ||
+           Go2Playback::now()-bench_feedback_mono.load()>.1) {
+            playback.abort();this->fsm.RequestStateChange("RLFSMStatePassive");
+        }
+    }
+
     this->StateController(&this->robot_state, &this->robot_command);
+
+    if (playback.enabled() && this->fsm.current_state_) {
+        const auto state=this->fsm.current_state_->GetStateName();
+        const bool normal=this->fsm.mode_==FSM::Mode::NORMAL;
+        playback.passive=(normal && state=="RLFSMStatePassive");
+        const int result=playback.outcome.load();
+        if(result==0 && normal) {
+            if(playback.phase==0 && state=="RLFSMStatePassive" && feedback_sequence.load()>10) {
+                playback.phase=1;this->fsm.RequestStateChange("RLFSMStateGetUp");
+            } else if(playback.phase==1 && state=="RLFSMStateGetUp") {
+                auto stand=std::dynamic_pointer_cast<go2_fsm::RLFSMStateGetUp>(this->fsm.current_state_);
+                if(stand && stand->percent_getup>=1.f){playback.phase=2;this->fsm.RequestStateChange("RLFSMStateRLLocomotion");}
+            } else if(playback.phase==2 && state=="RLFSMStateRLLocomotion" && this->rl_init_done) {
+                playback.begin(Go2Playback::now());
+            } else if(playback.phase>0 && state=="RLFSMStatePassive") playback.abort();
+        }
+        if(result==1 && normal && state!="RLFSMStateRLLocomotion") playback.abort();
+        if(result==2 && normal && state=="RLFSMStateRLLocomotion") {
+            if(playback.manualMode && !playback.manualFinished) {
+                playback.waitingManual=true;
+                // GO2_BENCH_MANUAL_NEUTRAL: do not change policy while sticks are held.
+                if(playback.advanceRequested() && std::abs(this->control.x)<.05 &&
+                   std::abs(this->control.y)<.05 && std::abs(this->control.yaw)<.05) {
+                    if(playback.nextManualPolicy()) this->fsm.RequestStateChange("RLFSMStateGetUp");
+                    else this->fsm.RequestStateChange("RLFSMStateGetDown");
+                }
+            } else this->fsm.RequestStateChange("RLFSMStateGetDown");
+        }
+    }
 
     this->control.ClearInput();
 
@@ -211,6 +301,8 @@ void RL_Real::RobotControl()
 
 void RL_Real::RunModel()
 {
+    std::unique_lock<std::mutex> bench_lock(bench_cycle_mutex,std::defer_lock);
+    if(playback.manualMode)bench_lock.lock();
     if (this->rl_init_done)
     {
         this->episode_length_buf += 1;
@@ -227,6 +319,10 @@ void RL_Real::RunModel()
 
         }
 #endif
+        if (playback.enabled() && !playback.waitingManual.load()) {
+            const auto command=playback.sample(Go2Playback::now());
+            for(int j=0;j<3;++j)this->obs.commands[j]=command[j];
+        }
         this->obs.base_quat = this->robot_state.imu.quaternion;
         this->obs.dof_pos = this->robot_state.motor_state.q;
         this->obs.dof_vel = this->robot_state.motor_state.dq;
@@ -247,6 +343,23 @@ void RL_Real::RunModel()
             output_dof_tau_queue.push(this->output_dof_tau);
         }
 
+        recorder->record("policy", this->config_name, {
+            {"playback_elapsed_s", {playback.enabled()?playback.recordedElapsed():-1.0}},
+            {"inference_sequence", {double(inference_sequence.load())}},
+            {"latest_feedback_sequence", {double(feedback_sequence.load())}},
+            {"inference_ran", {recorded_inference_ran?1.0:0.0}},
+            {"command", Go2Recorder::values(this->obs.commands)},
+            {"input", Go2Recorder::values(recorded_policy_input)},
+            {"output_raw", Go2Recorder::values(recorded_policy_raw_output)},
+            {"output_clipped", Go2Recorder::values(this->obs.actions)},
+            {"q_target", Go2Recorder::values(this->output_dof_pos)},
+            {"dq_target", Go2Recorder::values(this->output_dof_vel)},
+            {"tau_target", Go2Recorder::values(this->output_dof_tau)},
+            {"q_feedback_used", Go2Recorder::values(this->obs.dof_pos)},
+            {"dq_feedback_used", Go2Recorder::values(this->obs.dof_vel)},
+            {"quat_wxyz_used", Go2Recorder::values(this->obs.base_quat)},
+            {"gyro_used", Go2Recorder::values(this->obs.ang_vel)}});
+
         // this->TorqueProtect(this->output_dof_tau);
         // this->AttitudeProtect(this->robot_state.imu.quaternion, 75.0f, 75.0f);
 
@@ -259,6 +372,7 @@ void RL_Real::RunModel()
 
 std::vector<float> RL_Real::Forward()
 {
+    recorded_inference_ran=false; recorded_policy_input.clear(); recorded_policy_raw_output.clear();
     std::unique_lock<std::mutex> lock(this->model_mutex, std::try_to_lock);
 
     // If model is being reinitialized, return previous actions to avoid blocking
@@ -275,13 +389,16 @@ std::vector<float> RL_Real::Forward()
     {
         this->history_obs_buf.insert(clamped_obs);
         this->history_obs = this->history_obs_buf.get_obs_vec(this->params.Get<std::vector<int>>("observations_history"));
+        recorded_policy_input=this->history_obs;
         actions = this->model->forward({this->history_obs});
     }
     else
     {
+        recorded_policy_input=clamped_obs;
         actions = this->model->forward({clamped_obs});
     }
 
+    recorded_policy_raw_output=actions; recorded_inference_ran=true; ++inference_sequence;
     if (!this->params.Get<std::vector<float>>("clip_actions_upper").empty() && !this->params.Get<std::vector<float>>("clip_actions_lower").empty())
     {
         return clamp(actions, this->params.Get<std::vector<float>>("clip_actions_lower"), this->params.Get<std::vector<float>>("clip_actions_upper"));
@@ -410,12 +527,27 @@ std::string RL_Real::QueryServiceName(std::string form, std::string name)
 
 void RL_Real::LowStateMessageHandler(const void *message)
 {
-    this->unitree_low_state = *(unitree_go::msg::dds_::LowState_ *)message;
+    bench_feedback_mono=Go2Playback::now();
+    const auto& received=*static_cast<const unitree_go::msg::dds_::LowState_*>(message);
+    this->unitree_low_state = received;
+    const auto seq=++feedback_sequence;
+    std::vector<double> q,dq,ddq,tau,temperature,mode;
+    for(int i=0;i<12;++i){const auto& m=received.motor_state()[i];q.push_back(m.q());dq.push_back(m.dq());ddq.push_back(m.ddq());tau.push_back(m.tau_est());temperature.push_back(m.temperature());mode.push_back(m.mode());}
+    recorder->record("lowstate", "", {
+        {"feedback_sequence", {double(seq)}}, {"robot_tick", {double(received.tick())}},
+        {"q",q},{"dq",dq},{"ddq",ddq},{"tau_est",tau},{"temperature",temperature},{"motor_mode",mode},
+        {"quat_wxyz",Go2Recorder::values(received.imu_state().quaternion())},
+        {"gyro",Go2Recorder::values(received.imu_state().gyroscope())},
+        {"accelerometer",Go2Recorder::values(received.imu_state().accelerometer())},
+        {"rpy",Go2Recorder::values(received.imu_state().rpy())},
+        {"foot_force",Go2Recorder::values(received.foot_force())}});
 }
 
 void RL_Real::JoystickHandler(const void *message)
 {
-    joystick = *(unitree_go::msg::dds_::WirelessController_ *)message;
+    const auto& received=*static_cast<const unitree_go::msg::dds_::WirelessController_*>(message);
+    recorder->record("joystick", "", {{"axes_lx_ly_rx_ry",{received.lx(),received.ly(),received.rx(),received.ry()}},{"keys",{double(received.keys())}}});
+    joystick = received;
     this->unitree_joy.value = joystick.keys();
 }
 
@@ -450,11 +582,16 @@ void signalHandler(int signum)
 
 int main(int argc, char **argv)
 {
+    // GO2_BENCH_V3_CAPABILITIES: no DDS or motor initialization on this path.
+    if(argc==2 && std::string(argv[1])=="--bench-capabilities") {
+        std::cout<<"GO2_BENCH_V3 guarded_command point_goal feedback_watchdog tilt_guard GO2_BENCH_MANUAL_RESET_V1 GO2_EXPERIENCE_RECOVERY_V1 GO2_BENCH_ADVANCE_LATCH_V1"<<std::endl;return 0;
+    }
     if (argc < 2)
     {
         std::cout << LOGGER::ERROR << "Usage: " << argv[0] << " networkInterface [wheel]" << std::endl;
         throw std::runtime_error("Invalid arguments");
     }
+    signal(SIGUSR1,go2BatchAbortHandler);
     ChannelFactory::Instance()->Init(0, argv[1]);
 
 #if defined(USE_ROS1) && defined(USE_ROS)

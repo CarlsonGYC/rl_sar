@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 go2:
+  # Policy directory under policy/go2/; reloaded when entering RL mode.
+  policy_config: robot_lab_go2_r53_s_kp30_kd1p5_s44   # RC-4 loco SOTA K30 (loco_clean_baseline D-180)
+  # policy_config: robot_lab_go2_r18_a_r17b_elliptic_s42   # previous default
   dt: 0.005
   decimation: 4
   fixed_kp: [80.0, 80.0, 80.0,

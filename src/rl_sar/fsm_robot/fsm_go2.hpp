@@ -162,10 +162,14 @@ public:
         rl.episode_length_buf = 0;
 
         // read params from yaml
-        rl.config_name = "himloco";
-        std::string robot_config_path = rl.robot_name + "/" + rl.config_name;
         try
         {
+            rl.ReadYaml(rl.robot_name, "base.yaml");
+            rl.config_name = rl.params.Get<std::string>("policy_config", "himloco");
+            if(const char* policy=std::getenv("RL_SAR_GO2_POLICY")) if(*policy) rl.config_name=policy;
+            if (rl.config_name.empty() || rl.config_name.find("/") != std::string::npos || rl.config_name == "..")
+                throw std::runtime_error("policy_config must be a policy directory name");
+            std::string robot_config_path = rl.robot_name + "/" + rl.config_name;
             rl.InitRL(robot_config_path);
             rl.now_state = *fsm_state;
         }
