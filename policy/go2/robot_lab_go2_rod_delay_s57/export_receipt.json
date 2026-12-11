@@ -1,0 +1,52 @@
+{
+  "checkpoint": "/home/carlson/projects/robot_lab/logs/slurm/51015/logs/rsl_rl/unitree_go2_rod_delay/2026-12-11_21-06-12_delay/model_14795.pt",
+  "checkpoint_sha256": "17faaa92e04990a012c3f1a91cc2b98d6230e5e23c2eb0fed1583878cc2afd4e",
+  "checkpoint_iteration": 14795,
+  "training_seed": 57,
+  "experiment": "unitree_go2_rod_delay",
+  "env_snapshot_sha256": "a3ece3f7d88ccc0c448439abd5c1e9755d58e37ebd15f0d399eed91a7d4c51ab",
+  "torch_version": "2.11.0+cu130",
+  "legacy": false,
+  "observations": 45,
+  "actions": 12,
+  "joint_names": [
+    "FR_hip_joint",
+    "FR_thigh_joint",
+    "FR_calf_joint",
+    "FL_hip_joint",
+    "FL_thigh_joint",
+    "FL_calf_joint",
+    "RR_hip_joint",
+    "RR_thigh_joint",
+    "RR_calf_joint",
+    "RL_hip_joint",
+    "RL_thigh_joint",
+    "RL_calf_joint"
+  ],
+  "policy_dt": 0.02,
+  "normalization_embedded": true,
+  "normalizer_epsilon": 0.01,
+  "normalizer_count": 2910978048,
+  "paced_action_in_model": false,
+  "paced_action_in_config": true,
+  "paced_action_command_threshold": -1.0,
+  "training_actuation_delay_ms": [
+    0.0,
+    5.0,
+    10.0,
+    15.0,
+    20.0
+  ],
+  "onnx_atol": 3e-05,
+  "onnx_rtol": 1e-05,
+  "max_target_error_rad": 6.67572021484375e-06,
+  "parity_samples": 128,
+  "parity_runtime": "onnx.reference 1.23.2",
+  "jit_max_abs_error": 0.0,
+  "onnx_max_abs_error": 2.6702880859375e-05,
+  "files": {
+    "policy.pt": "7474e1771f653ad2717dbfa817e09faf3aa6082c46f38a1f2c28f64098a0775e",
+    "policy.onnx": "bf2324d24f2b92f4cf599315a447d5a674523c47939dbb55a50d54dfbb32b54f",
+    "config.yaml": "01c4aa5fab62f2f3a595a7dc78a3fdd7dadbaa1a61c0c45f9c583c12d47a4626"
+  }
+}
