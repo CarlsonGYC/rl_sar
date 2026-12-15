@@ -1,0 +1,66 @@
+{
+  "checkpoint": "/home/carlson/projects/robot_lab/logs/slurm/51109/logs/rsl_rl/unitree_go2_rod_wobble/2026-12-12_00-59-43_wobble_guard/model_19293.pt",
+  "checkpoint_sha256": "9cc9873cbc3c2926f0f767ee44da00463130909c05bea98674f67bf11dd3b700",
+  "checkpoint_iteration": 19293,
+  "training_seed": 63,
+  "experiment": "unitree_go2_rod_wobble",
+  "env_snapshot_sha256": "9581e34005cdf9a0a1bb05ea28e9322257044283a8a78de6164ce2cd75d38744",
+  "torch_version": "2.11.0+cu130",
+  "legacy": false,
+  "observations": 45,
+  "actions": 12,
+  "joint_names": [
+    "FR_hip_joint",
+    "FR_thigh_joint",
+    "FR_calf_joint",
+    "FL_hip_joint",
+    "FL_thigh_joint",
+    "FL_calf_joint",
+    "RR_hip_joint",
+    "RR_thigh_joint",
+    "RR_calf_joint",
+    "RL_hip_joint",
+    "RL_thigh_joint",
+    "RL_calf_joint"
+  ],
+  "policy_dt": 0.02,
+  "normalization_embedded": true,
+  "normalizer_epsilon": 0.01,
+  "normalizer_count": 3795910656,
+  "symmetric": true,
+  "paced_action_in_model": false,
+  "paced_action_in_config": true,
+  "paced_action_command_threshold": -1.0,
+  "training_actuation_delay_ms": [
+    0.0,
+    5.0,
+    10.0,
+    15.0,
+    20.0,
+    25.0,
+    30.0
+  ],
+  "training_rod_mount": {
+    "stiffness_nm_per_rad": [
+      40.0,
+      600.0
+    ],
+    "damping_nms_per_rad": [
+      0.3,
+      6.0
+    ],
+    "distribution": "log_uniform"
+  },
+  "onnx_atol": 3e-05,
+  "onnx_rtol": 1e-05,
+  "max_target_error_rad": 3.814697265625e-06,
+  "parity_samples": 128,
+  "parity_runtime": "onnxruntime 1.32.0",
+  "jit_max_abs_error": 0.0,
+  "onnx_max_abs_error": 1.52587890625e-05,
+  "files": {
+    "policy.pt": "d93c9f45045696b9abd2a94287aefb569e458bd2a3c5c1a00b25303794cb6a75",
+    "policy.onnx": "d22e70470116334e4cef1174497b517705dc29acc859adfde7ba2bdb494f82fd",
+    "config.yaml": "9c1dd9a2c1e12a3e8536ea48957054663dd9590ffa0eaf1813733de22ade825c"
+  }
+}
